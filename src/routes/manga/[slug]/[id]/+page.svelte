@@ -3,7 +3,8 @@
 	import { enhance } from '$app/forms';
 	import { COVER_PALETTES, fmtDate, fmtViews } from '$lib/utils';
 	import ChapterRow from '$lib/components/ChapterRow.svelte';
-	import OfflineDownloadAll from '$lib/components/OfflineDownloadAll.svelte';
+	// Offline saving paused to save bandwidth on the free hosting plan.
+	// import OfflineDownloadAll from '$lib/components/OfflineDownloadAll.svelte';
 	import MalMappingCard from '$lib/components/MalMappingCard.svelte';
 	import RateLimitNotice from '$lib/components/RateLimitNotice.svelte';
 	import { proxyImage, saveMangaDTO, getMalOverride, getCachedMalId, cacheMalId } from '$lib/api';
@@ -262,12 +263,12 @@
 				<span class="font-sans text-base font-normal text-fg-faint ml-3">{chapters.length} total</span>
 			</h2>
 			<div class="flex items-center gap-2 shrink-0">
-				<OfflineDownloadAll
+				<!-- <OfflineDownloadAll
 					mangaSlug={slug}
 					mangaId={id}
 					mangaName={data.detail.name}
 					{chapters}
-				/>
+				/> -->
 				<button
 					class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-transparent border border-edge/20 rounded-md font-sans text-xs text-fg-soft cursor-pointer shrink-0"
 					onclick={() => (order = order === 'desc' ? 'asc' : 'desc')}

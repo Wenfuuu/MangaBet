@@ -6,7 +6,8 @@
 	import ReaderViewport from '$lib/components/ReaderViewport.svelte';
 	import ReaderSidebar from '$lib/components/ReaderSidebar.svelte';
 	import RateLimitNotice from '$lib/components/RateLimitNotice.svelte';
-	import OfflineToggle from '$lib/components/OfflineToggle.svelte';
+	// Offline saving paused to save bandwidth on the free hosting plan.
+	// import OfflineToggle from '$lib/components/OfflineToggle.svelte';
 	import type { ReaderMode } from '$lib/types';
 	import { touchReaderIndex, getMalOverride, getCachedMalId, cacheMalId } from '$lib/api';
 	import { showToast } from '$lib/stores/toast.svelte';
@@ -340,7 +341,7 @@
 
 			<div class="bar-divider"></div>
 
-			{#if currentCh}
+			<!-- {#if currentCh}
 				<OfflineToggle
 					{mangaSlug}
 					{mangaId}
@@ -349,7 +350,7 @@
 					imageUrls={data.pages}
 					variant="bar"
 				/>
-			{/if}
+			{/if} -->
 
 			<button
 				class="settings-btn"

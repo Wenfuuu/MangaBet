@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Chapter } from '$lib/types';
 	import { fmtDate } from '$lib/utils';
-	import OfflineToggle from './OfflineToggle.svelte';
+	// Offline saving paused to save bandwidth on the free hosting plan.
+	// import OfflineToggle from './OfflineToggle.svelte';
 
 	let {
 		ch,
@@ -44,7 +45,7 @@
 		</div>
 	</a>
 
-	<OfflineToggle {mangaSlug} {mangaId} {mangaName} chapter={ch} />
+	<!-- <OfflineToggle {mangaSlug} {mangaId} {mangaName} chapter={ch} /> -->
 
 	<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-quiet)" stroke-width="2" class="shrink-0">
 		<polyline points="9 18 15 12 9 6" />
