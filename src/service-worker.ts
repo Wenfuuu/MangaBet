@@ -18,12 +18,15 @@ const OFFLINE_PAGE = '/offline.html';
 // sensitive and go to the network.
 const PRECACHE = [...build, ...files, ...prerendered];
 
+// Precaching paused to save bandwidth on the free hosting plan: it re-downloads every
+// build asset and icon into cache storage for each visitor on every deploy.
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
-		caches
-			.open(CACHE)
-			.then((cache) => cache.addAll(PRECACHE))
-			.then(() => sw.skipWaiting())
+		// caches
+		// 	.open(CACHE)
+		// 	.then((cache) => cache.addAll(PRECACHE))
+		// 	.then(() => sw.skipWaiting())
+		sw.skipWaiting()
 	);
 });
 
