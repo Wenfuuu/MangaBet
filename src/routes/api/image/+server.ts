@@ -1,16 +1,9 @@
 import http from 'node:http';
 import https from 'node:https';
 import { API_BASE_URL } from '$lib/api';
+import { isAllowedImageUrl } from '$lib/server/imageHosts';
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-
-const ALLOWED_HOSTS = [
-	'imgs-2.2xstorage.com',
-	'imgs.2xstorage.com',
-	'www.mangabats.com',
-	'img-r1.2xstorage.com',
-	'storage.waitst.com'
-];
 
 const IMAGE_HEADERS = {
 	Referer: `${API_BASE_URL}/`,
@@ -107,7 +100,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		error(400, 'Invalid url');
 	}
 
-	// if (!ALLOWED_HOSTS.includes(parsed.hostname)) error(403, 'Host not allowed');
+	if (!isAllowedImageUrl(parsed)) error(403, 'Host not allowed');
 
 	let result: ImageResponse;
 	try {
