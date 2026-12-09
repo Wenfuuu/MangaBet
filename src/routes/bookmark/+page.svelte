@@ -109,22 +109,39 @@
 		if (f !== 'all') loadAllBookmarks();
 	}
 
-	async function loadAllBookmarks() {
-		if (allBookmarks || loadingAll) return;
+	// /api/bookmarks walks every upstream bookmark page, so search, mass sync and
+	// import all share one cached copy and one in-flight request.
+	let bookmarksRequest: Promise<BookmarkItem[] | null> | null = null;
+
+	async function fetchAllBookmarks(): Promise<BookmarkItem[] | null> {
 		loadingAll = true;
 		try {
 			const res = await fetch('/api/bookmarks');
 			if (res.status === 401) {
 				showToast('Session expired — please log in again.');
-				return;
+				return null;
 			}
 			if (!res.ok) throw new Error(`bookmarks fetch failed: ${res.status}`);
 			allBookmarks = await res.json();
+			return allBookmarks;
+		} finally {
+			loadingAll = false;
+		}
+	}
+
+	// Resolves to null after a 401 (already toasted). Other failures reject.
+	function getAllBookmarks(): Promise<BookmarkItem[] | null> {
+		if (allBookmarks) return Promise.resolve(allBookmarks);
+		bookmarksRequest ??= fetchAllBookmarks().finally(() => (bookmarksRequest = null));
+		return bookmarksRequest;
+	}
+
+	async function loadAllBookmarks() {
+		try {
+			await getAllBookmarks();
 		} catch (err) {
 			console.warn('[bookmark-search] failed to load bookmarks', err);
 			showToast('Search unavailable — could not load your bookmarks.');
-		} finally {
-			loadingAll = false;
 		}
 	}
 
@@ -139,17 +156,13 @@
 		syncTotal = 0;
 
 		try {
-			const [bookmarksRes, listRes] = await Promise.all([
-				fetch('/api/bookmarks'),
-				fetch('/api/mal/list'),
-			]);
-			if (!bookmarksRes.ok) throw new Error(`bookmarks fetch failed: ${bookmarksRes.status}`);
+			const [items, listRes] = await Promise.all([getAllBookmarks(), fetch('/api/mal/list')]);
+			if (!items) return;
 			if (listRes.status === 401) {
 				showToast('MAL session expired — reconnect in the account menu.');
 				return;
 			}
 			if (!listRes.ok) throw new Error(`MAL list fetch failed: ${listRes.status}`);
-			const items: BookmarkItem[] = await bookmarksRes.json();
 			const listEntries: MalListEntry[] = await listRes.json();
 			const malList = new Map(listEntries.map((e) => [e.malId, e]));
 			syncTotal = items.length;
@@ -295,19 +308,15 @@
 		importTotal = 0;
 
 		try {
-			const [listRes, bookmarksRes] = await Promise.all([
-				fetch('/api/mal/list'),
-				fetch('/api/bookmarks'),
-			]);
+			const [listRes, bookmarks] = await Promise.all([fetch('/api/mal/list'), getAllBookmarks()]);
+			if (!bookmarks) return;
 			if (listRes.status === 401) {
 				showToast('MAL session expired — reconnect in the account menu.');
 				return;
 			}
 			if (!listRes.ok) throw new Error(`MAL list fetch failed: ${listRes.status}`);
-			if (!bookmarksRes.ok) throw new Error(`bookmarks fetch failed: ${bookmarksRes.status}`);
 
 			const listEntries: MalListEntry[] = await listRes.json();
-			const bookmarks: BookmarkItem[] = await bookmarksRes.json();
 			const bookmarkedSlugs = new Set(bookmarks.map((b) => b.mangaSlug));
 
 			// Invert the slug→malId knowledge the export sync already built: every MAL
@@ -421,6 +430,8 @@
 			if (added > 0) {
 				allBookmarks = null;
 				await invalidateAll();
+				// Search and filters read the client copy, so refill it now or they show nothing.
+				if (filterActive) await loadAllBookmarks();
 			}
 		} catch (err) {
 			console.warn('[mal-import] failed', err);
