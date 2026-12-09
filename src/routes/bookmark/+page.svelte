@@ -14,6 +14,7 @@
 	import RateLimitNotice from '$lib/components/RateLimitNotice.svelte';
 	import { getMalOverride, getCachedMalId, cacheMalId } from '$lib/api';
 	import { showToast } from '$lib/stores/toast.svelte';
+	import { runQueue } from '$lib/runQueue';
 
 	let { data }: { data: PageData } = $props();
 	// SvelteSet, not $state(new Set()) — $state only deep-proxies plain objects and
@@ -176,11 +177,10 @@
 			let failed = 0;
 			let rateLimited = 0;
 			let skipped = 0;
-			let sessionExpired = false;
 
 			// Diff against the MAL list first: anything already up to date is settled
 			// locally with zero requests. Only real changes and unknown mappings go out.
-			const queue: { item: BookmarkItem; attempts: number }[] = [];
+			const queue: BookmarkItem[] = [];
 			for (const item of items) {
 				const override = getMalOverride(item.mangaSlug);
 				// User marked "not on MAL" — settle without syncing.
@@ -200,23 +200,20 @@
 						continue;
 					}
 				}
-				queue.push({ item, attempts: 0 });
+				queue.push(item);
 			}
 
-			const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-			const MAX_ATTEMPTS = 4;
-			// When any request gets a 429, all workers pause until this timestamp.
-			let pauseUntil = 0;
-			const worker = async () => {
-				while (queue.length > 0 && !sessionExpired) {
-					const wait = pauseUntil - Date.now();
-					if (wait > 0) {
-						await sleep(wait);
-						continue;
-					}
-					const entry = queue.shift();
-					if (!entry) break;
-					const { item } = entry;
+			const sessionExpired = await runQueue(queue, {
+				workers: 2,
+				maxAttempts: 4,
+				baseBackoffMs: 2000,
+				maxBackoffMs: 15000,
+				paceMs: 150,
+				onGiveUp: () => {
+					rateLimited++;
+					syncDone++;
+				},
+				run: async (item) => {
 					try {
 						const override = getMalOverride(item.mangaSlug);
 						const cachedId = override ? null : getCachedMalId(item.mangaSlug);
@@ -232,22 +229,8 @@
 								...(chapter >= 1 ? { chapter } : { planToRead: true }),
 							}),
 						});
-						if (r.status === 401) {
-							sessionExpired = true;
-							return;
-						}
-						if (r.status === 429) {
-							entry.attempts++;
-							if (entry.attempts >= MAX_ATTEMPTS) {
-								rateLimited++;
-								syncDone++;
-								continue;
-							}
-							// Exponential backoff shared by all workers, then retry the item.
-							pauseUntil = Date.now() + Math.min(15000, 2000 * 2 ** entry.attempts);
-							queue.push(entry);
-							continue;
-						}
+						if (r.status === 401) return 'stop';
+						if (r.status === 429) return 'retry';
 						if (!r.ok) throw new Error(`sync failed: ${r.status}`);
 						const result: MalSyncResult = await r.json();
 						if (result.synced) {
@@ -262,10 +245,9 @@
 						failed++;
 						syncDone++;
 					}
-					await sleep(150);
-				}
-			};
-			await Promise.all(Array.from({ length: 2 }, worker));
+					return 'done';
+				},
+			});
 
 			if (sessionExpired) {
 				showToast('MAL session expired — reconnect in the account menu.');
@@ -329,9 +311,7 @@
 
 			const importable = listEntries.filter((e) => IMPORT_STATUSES.has(e.status) && e.title);
 			const incomplete = listEntries.length - importable.length;
-			const queue = importable
-				.filter((e) => !bookmarkedMalIds.has(e.malId))
-				.map((entry) => ({ entry, attempts: 0 }));
+			const queue = importable.filter((e) => !bookmarkedMalIds.has(e.malId));
 			let alreadyHad = importable.length - queue.length;
 			// Count against every importable entry, not just the queued ones. Entries
 			// settled by the local diff are already done, so seeding the counter with
@@ -347,42 +327,31 @@
 			let unmatched = 0;
 			let failed = 0;
 			let rateLimited = 0;
-			let loggedOut = false;
 
-			const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-			const MAX_ATTEMPTS = 5;
-			// When any request gets a 429/503, the worker pauses until this timestamp.
-			let pauseUntil = 0;
-			const worker = async () => {
-				while (queue.length > 0 && !loggedOut) {
-					const wait = pauseUntil - Date.now();
-					if (wait > 0) {
-						await sleep(wait);
-						continue;
-					}
-					const job = queue.shift();
-					if (!job) break;
+			const loggedOut = await runQueue(queue, {
+				// Single worker on purpose: MAL-Sync's reverse lookup rate limits hard, and
+				// a 429 storm costs far more time in backoff than parallelism saves.
+				workers: 1,
+				maxAttempts: 5,
+				baseBackoffMs: 2000,
+				maxBackoffMs: 30000,
+				// Paced for MAL-Sync's reverse lookup, the binding limit here. Measured:
+				// ~2.5s spacing draws no 429s while sub-second spacing draws them on
+				// nearly every call, and each one costs more in backoff than pacing does.
+				paceMs: 1500,
+				onGiveUp: () => {
+					rateLimited++;
+					importDone++;
+				},
+				run: async (entry) => {
 					try {
 						const r = await fetch('/api/mal/import', {
 							method: 'POST',
 							headers: { 'Content-Type': 'application/json' },
-							body: JSON.stringify({ malId: job.entry.malId, title: job.entry.title }),
+							body: JSON.stringify({ malId: entry.malId, title: entry.title }),
 						});
-						if (r.status === 401) {
-							loggedOut = true;
-							return;
-						}
-						if (r.status === 429 || r.status === 503) {
-							job.attempts++;
-							if (job.attempts >= MAX_ATTEMPTS) {
-								rateLimited++;
-								importDone++;
-								continue;
-							}
-							pauseUntil = Date.now() + Math.min(30000, 2000 * 2 ** job.attempts);
-							queue.push(job);
-							continue;
-						}
+						if (r.status === 401) return 'stop';
+						if (r.status === 429 || r.status === 503) return 'retry';
 						if (!r.ok) throw new Error(`import failed: ${r.status}`);
 						const result: MalImportResult = await r.json();
 						if (!result.imported) {
@@ -396,24 +365,18 @@
 							if (result.slug) {
 								bookmarkedSlugs.add(result.slug);
 								// Feed the forward cache so a later export sync skips its lookup.
-								cacheMalId(result.slug, job.entry.malId);
+								cacheMalId(result.slug, entry.malId);
 							}
 						}
 						importDone++;
 					} catch (err) {
-						console.warn(`[mal-import] #${job.entry.malId} "${job.entry.title}" failed`, err);
+						console.warn(`[mal-import] #${entry.malId} "${entry.title}" failed`, err);
 						failed++;
 						importDone++;
 					}
-					// Paced for MAL-Sync's reverse lookup, the binding limit here. Measured:
-					// ~2.5s spacing draws no 429s while sub-second spacing draws them on
-					// nearly every call, and each one costs more in backoff than pacing does.
-					await sleep(1500);
-				}
-			};
-			// Single worker on purpose: MAL-Sync's reverse lookup rate limits hard, and
-			// a 429 storm costs far more time in backoff than parallelism saves.
-			await worker();
+					return 'done';
+				},
+			});
 
 			if (loggedOut) {
 				showToast('Session expired — please log in again.');
